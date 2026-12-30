@@ -1,0 +1,64 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26.5 (iOS 26.5 SDK)
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+
+      - name: Build built-in source
+        run: python3 tools/make_source.py source --inline jinsb/default_source.json
+
+      - name: Build app (unsigned, arm64e)
+        run: |
+          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Debug -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.34306.jinsb \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Package IPA files
+        run: |
+          APP="build/Build/Products/Debug-iphoneos/jinsb.app"
+          test -d "$APP"
+          mkdir -p out/Payload out/x1/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qry ../jinsb.ipa Payload)
+
+          # arm64e.x1 variant for iPhone Duo / iPhone 18 Pro (CPU subtype 12)
+          cp -R "$APP" out/x1/Payload/
+          python3 - out/x1/Payload/jinsb.app/jinsb <<'PY'
+          import sys, struct
+          p = sys.argv[1]
+          d = bytearray(open(p, 'rb').read())
+          assert struct.unpack_from('<II', d, 0) == (0xfeedfacf, 0x0100000c), 'not a thin arm64e Mach-O'
+          sub = struct.unpack_from('<I', d, 8)[0]
+          assert sub & 0xffffff == 2, f'unexpected CPU subtype: {sub:#x}'
+          struct.pack_into('<I', d, 8, (sub & 0xff000000) | 12)
+          open(p, 'wb').write(d)
+          PY
+          codesign -f -s - out/x1/Payload/jinsb.app
+          (cd out/x1 && zip -qry ../../jinsb-x1.ipa Payload)
+
+          shasum -a 256 jinsb.ipa jinsb-x1.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinsb-unsigned-ipa
+          path: |
+            jinsb.ipa
+            jinsb-x1.ipa
+          if-no-files-found: error
