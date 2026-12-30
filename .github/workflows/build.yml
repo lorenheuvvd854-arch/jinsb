@@ -7,15 +7,15 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 26.5 (iOS 26.5 SDK)
-        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Select Xcode 27.2 (iOS 27.2 SDK)
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Build built-in source
         run: python3 tools/make_source.py source --inline jinsb/default_source.json
